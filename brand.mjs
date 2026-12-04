@@ -98,7 +98,7 @@ rule('sign-in legal links, without a language', assets,
 rule('tab icon: the client\'s logo', assets,
   /([\w$]+)=(\(0,[\w$]+\.isNonEmptyString\)\([\w$]+\?\.logo\)\?[\w$]+\(\{imageUrl:[\w$]+\.logo,baseUrl:[\w$]+\}\)\?\?"https:\/\/twentyhq\.github\.io\/placeholder-images\/workspaces\/twenty-logo\.png":[\w$]+),/g,
   (_, name, workspace) => `${name}="${LOGO}"||(${workspace}),`, 1);
-rule('workspace logo placeholder', assets, '"https://twentyhq.github.io/placeholder-images/workspaces/twenty-logo.png"', webIcon, 11);
+rule('workspace logo placeholder', assets, '"https://twentyhq.github.io/placeholder-images/workspaces/twenty-logo.png"', webIcon, 12);
 rule('people placeholders (email sync)', assets, /`https:\/\/twentyhq\.github\.io\/placeholder-images\/people\/image-\$\{\w+\}\.png`/g, ourIcon, 1);
 // where records open is the client's (olcrm sets it on every object), not each person's: the
 // choice leaves the workspace menu
@@ -107,8 +107,9 @@ rule('open records in (the workspace menu)', assets,
 // the workspace menu goes (theme and log out are in Settings, for everyone; the rest was ours or
 // Twenty's): the workspace's logo and name stay in the sidebar, without the menu or its chevron
 rule('workspace menu (gone)', assets,
-  /(([\w$]+)=\(\{shouldHideLabel:([\w$]+)=!1\}\)=>\{const [^;]*?;)(return\(0,([\w$]+)\.jsxs\)\([\w$]+,\{dropdownId:[\w$]+,type:"menu",children:\[\(0,\5\.jsx\)\([\w$]+\.Trigger,\{nativeButton:!1,render:\(0,\5\.jsx\)\(([\w$]+),\{shouldHideLabel:\3\}\),children:\(0,\5\.jsx\)\(([\w$]+),\{shouldHideLabel:\3\}\)\}\),)/g,
-  (_, head, _name, label, rest, jsx, frame, face) => `${head}return(0,${jsx}.jsx)(${frame},{shouldHideLabel:${label},children:(0,${jsx}.jsx)(${face},{shouldHideLabel:${label}})});${rest}`, 1);
+  // (2.67: the trigger sits in a tooltip and is disabled while the sidebar is edited)
+  /(([\w$]+)=\(\{shouldHideLabel:([\w$]+)=!1\}\)=>\{const[^;]*?;)(return\(0,([\w$]+)\.jsxs\)\([\w$]+,\{dropdownId:[\w$]+,type:"menu",children:\[\(0,\5\.jsx\)\([\w$]+,\{content:[\w$]+\._\(\{id:"[^"]+"\}\),disabled:![\w$]+,delay:[\w$]+\.noDelay,side:"bottom",disableHoverablePopup:!0,children:\(0,\5\.jsx\)\([\w$]+\.Trigger,\{nativeButton:!1,disabled:([\w$]+),render:\(0,\5\.jsx\)\(([\w$]+),\{shouldHideLabel:\3\}\),children:\(0,\5\.jsx\)\(([\w$]+),\{disabled:\6,shouldHideLabel:\3\}\)\}\)\}\),)/g,
+  (_, head, _name, label, rest, jsx, disabled, frame, face) => `${head}return(0,${jsx}.jsx)(${frame},{shouldHideLabel:${label},children:(0,${jsx}.jsx)(${face},{disabled:${disabled},shouldHideLabel:${label}})});${rest}`, 1);
 rule('workspace menu: its chevron (gone)', assets,
   /(\(0,([\w$]+)\.jsx\)\([\w$]+,\{children:[\w$]+\?\.displayName\?\?""\}\)\}\)\}\)),\(0,\2\.jsx\)\([\w$]+,\{children:\(0,\2\.jsx\)\([\w$]+,\{size:([\w$]+)\.icon\.size\.md,stroke:\3\.icon\.stroke\.sm\}\)\}\)/g,
   (_, kept) => kept, 1);
@@ -144,7 +145,7 @@ rule('related record cards (no unfolding)', assets,
 // Settings' Documentation entry (under Other, beside Logout, for everyone) opens Twenty's user guide,
 // written for workspace admins: clients aren't, and we have no guide of theirs yet
 rule('settings menu: documentation (hidden)', assets,
-  /\{(label:\w+\._\(\{id:"TvY\/XA"\}\),onClick:\(\)=>\w+\(\w+\(\{locale:\w+\?\.locale\}\)\),Icon:\w+)\}/g, (_, item) => `{${item},isHidden:!0}`, 1);
+  /\{(label:[\w$]+\._\(\{id:"TvY\/XA"\}\),onClick:\(\)=>[\w$]+\([\w$]+\(\{locale:[\w$]+\?\.locale\}\)\),Icon:[\w$]+)\}/g, (_, item) => `{${item},isHidden:!0}`, 1);
 // Appearance offers a parody theme, "Salesfarce", with an Enterprise badge: not for clients
 rule('appearance: the Salesfarce theme (hidden)', assets, /,\{value:[\w$]+,label:[\w$]+\._\(\{id:"T3H3GG"\}\)\}/g, '', 1);
 // Replying to an email: Twenty scrolls a long reply and keeps it while unsent since 2.60 (the
@@ -171,8 +172,8 @@ rule('email translations', named(emails, /^locales\/generated\/[^/]+\.m?js$/), w
 // the server: its messages (email subjects among them), the AI chat and agents
 const serverCode = inDir(server, (path) => !path.startsWith(`${front}/`));
 rule('server translations', named(server, /^engine\/core-modules\/i18n\/locales\/generated\/[^/]+\.js$/), word, NAME, 'some');
-rule('server messages', serverCode, /message: "[^"\n]*\bTwenty\b[^"\n]*"/g, (match) => match.replace(word, NAME), 10);
-const prompts = named(server, /^engine\/metadata-modules\/ai\/(ai-chat\/constants\/(chat-system-prompts\.const|workspace-setup(-alternative)?-system-prompt\.constant)|ai-agent\/constants\/agent-run-base-system-prompt\.const|ai-agent-trigger\/constants\/agent-trigger-base-system-prompt\.const)\.js$/);
+rule('server messages', serverCode, /message: "[^"\n]*\bTwenty\b[^"\n]*"/g, (match) => match.replace(word, NAME), 11);
+const prompts = named(server, /^engine\/metadata-modules\/ai\/(ai-chat\/constants\/(chat-system-prompts\.const|workspace-setup(-alternative)?-system-prompt\.constant)|ai-agent(-execution)?\/constants\/agent-run-base-system-prompt\.const|ai-agent-trigger\/constants\/agent-trigger-base-system-prompt\.const)\.js$/);
 rule('AI prompts', prompts, word, NAME, 22);
 // the chat's help search sends the question to Twenty's documentation server: not offered, not
 // callable by name, not preloaded (the chat and MCP clients)
@@ -180,7 +181,7 @@ const actionTools = named(server, /^engine\/core-modules\/tool-provider\/provide
 rule('AI help search (off)', actionTools, /\n\s*descriptors\.push\(this\.buildDescriptor\('search_help_center', [^\n]*\);/g, '', 1);
 rule('AI help search, by name (off)', actionTools, /\n\s*\[\n\s*'search_help_center',\n\s*this\.searchHelpCenterTool\n\s*\],/g, '', 1);
 rule('AI help search, preloaded (off)', named(server, /^engine\/core-modules\/tool-provider\/constants\/common-preload-tools\.const\.js$/),
-  /const COMMON_PRELOAD_TOOLS = \[\n\s*'search_help_center'\n\];/g, 'const COMMON_PRELOAD_TOOLS = [];', 1);
+  /(const COMMON_PRELOAD_TOOLS = \[)\n\s*'search_help_center',?/g, (_, head) => head, 1);
 
 // two-factor sign-in: the authenticator app names the account "<workspace> CRM" (one owner signs in
 // to every client's, so its entries tell them apart, and say what they are), the client's name
@@ -189,8 +190,9 @@ rule('2FA issuer', named(server, /^engine\/core-modules\/two-factor-authenticati
   /`Twenty\$\{workspaceDisplayName \? ` - \$\{workspaceDisplayName\}` : ''\}`/g,
   `(workspaceDisplayName ? workspaceDisplayName.replace(/\\s*CRM$/i, "") + " CRM" : "${NAME}")`, 2);
 // the MCP server: its name, its instructions to the client's model, its card for directories
-rule('MCP server name', named(server, /^engine\/api\/mcp\/constants\/mcp-server-info\.const\.js$/), "name: 'Twenty MCP Server'", `name: '${NAME} MCP Server'`, 1);
-rule('MCP instructions', named(server, /^engine\/api\/mcp\/utils\/build-mcp-server-instructions\.util\.js$/), word, NAME, 1);
+rule('MCP server name', named(server, /^engine\/api\/mcp\/constants\/mcp-server-info\.const(ant)?\.js$/), "name: 'Twenty MCP Server'", `name: '${NAME} MCP Server'`, 1);
+// (2.67: "Twenty primitives", the platform's own ideas, are in them too)
+rule('MCP instructions', named(server, /^engine\/api\/mcp\/utils\/build-mcp-server-instructions\.util\.js$/), word, NAME, 2);
 const mcpCard = named(server, /^engine\/core-modules\/well-known\/utils\/build-mcp-server-card\.util\.js$/);
 rule('MCP card: website', mcpCard, "'https://twenty.com'", `'${brand.website}'`, 1);
 rule('MCP card: name', mcpCard, /\bTwenty CRM\b/g, NAME, 2);
@@ -240,27 +242,9 @@ rule('shared inboxes without a person: the account checked', named(connectedAcco
   "connectedAccount.scope === 'WORKSPACE' || connectedAccount.userWorkspaceId === userWorkspaceId;",
   "connectedAccount.scope === 'WORKSPACE' || userWorkspaceId != null && connectedAccount.userWorkspaceId === userWorkspaceId;", 1);
 
-// a change a person makes to an app's view (a column's width, hidden, moved) on a field another app
-// added to that object (a client's own field on a module's object: Renovatio's stage on Shopify's
-// orders) failed "View field to update parent view object not found": Twenty loads only the apps
-// the change points at directly (the view field's, its view's, its field's), not the app of the
-// view's object, which its check needs. One step further: what those point at too. Reported
-// upstream; the rule goes once Twenty has it (core first).
-rule('an app view of another app\'s object: its object loaded', named(server, /^engine\/workspace-manager\/workspace-migration\/services\/workspace-migration-flat-entity-maps\.service\.js$/),
-  `                    const referencedEntity = targetFlatEntityMaps.byUniversalIdentifier[referencedUniversalIdentifier];
-                    if ((0, _utils.isDefined)(referencedEntity)) {
-                        applicationIds.add(referencedEntity.applicationId);
-                    }`,
-  `                    const referencedEntity = targetFlatEntityMaps.byUniversalIdentifier[referencedUniversalIdentifier];
-                    if ((0, _utils.isDefined)(referencedEntity)) {
-                        applicationIds.add(referencedEntity.applicationId);
-                        for (const next of Object.values(_allmanytoonemetadatarelationsconstant.ALL_MANY_TO_ONE_METADATA_RELATIONS[targetMetadataName] ?? {})){
-                            if (!(0, _utils.isDefined)(next)) continue;
-                            const nextMaps = allRelatedFlatEntityMaps[(0, _getmetadataflatentitymapskeyutil.getMetadataFlatEntityMapsKey)(next.metadataName)];
-                            const nextEntity = nextMaps?.byUniversalIdentifier[referencedEntity[next.universalForeignKey]];
-                            if ((0, _utils.isDefined)(nextEntity)) applicationIds.add(nextEntity.applicationId);
-                        }
-                    }`, 1);
+// a change a person makes to an app's view on a field another app added to that object failed
+// "View field to update parent view object not found" up to 2.66: Twenty has it from 2.67 (the
+// rule we had for it went with the upgrade, core first)
 
 // the client's name goes in before anything reads those files: first thing in Twenty's server, its
 // worker and its commands
