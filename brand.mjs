@@ -246,6 +246,20 @@ rule('shared inboxes without a person: the account checked', named(connectedAcco
 // "View field to update parent view object not found" up to 2.66: Twenty has it from 2.67 (the
 // rule we had for it went with the upgrade, core first)
 
+// a mailbox at a shared inbox's address is the team's (shared-mailboxes.cjs, in the server), and
+// people write from it rather than through the inbox: the web app's sending mailboxes leave out an
+// inbox a mailbox at its address stands for (the composer's From lists addresses, and took the
+// first account at one), and a reply in a thread goes from the mailbox that has its last message
+// (the inbox has it too when Google forwards the address to it) over the inbox
+const mailboxes = join(dirname(templates), 'shared-mailboxes.cjs');
+rule('shared mailboxes: the server shares them', [`${server}/main.js`], /^"use strict";\n/g, `"use strict";\nrequire(${JSON.stringify(mailboxes)});\n`, 1);
+rule('shared mailboxes: the composer sends from the mailbox, not the inbox', assets,
+  /([\w$]+)=([\w$]+)=>\2\.filter\(([\w$]+)=>!([\w$]+)\(\3\.archivedAt\)&&([\w$]+)\(\{connectedAccount:\3,operation:([\w$]+)\.SEND\}\)\)/g,
+  (_, sendable, list, account, isDefined, can, operation) => `${sendable}=${list}=>{const olcrm$s=${list}.filter(${account}=>!${isDefined}(${account}.archivedAt)&&${can}({connectedAccount:${account},operation:${operation}.SEND}));return olcrm$s.filter(olcrm$a=>olcrm$a.provider!=="email_group"||!olcrm$s.some(olcrm$b=>olcrm$b.provider!=="email_group"&&String(olcrm$b.handle).toLowerCase()===String(olcrm$a.handle).toLowerCase()))}`, 1);
+rule('shared mailboxes: a reply goes from the mailbox, not the inbox', assets,
+  /([\w$]+)=new Set\(([\w$]+)\.map\(\(\{id:([\w$]+)\}\)=>\3\)\),([^;]*?),([\w$]+)=([\w$]+)\.find\(\(\{messageChannelId:([\w$]+)\}\)=>\1\.has\(\7\)\)\?\?\6\[0\]/g,
+  (_, mine, channels, id, between, association, associations, channel) => `${mine}=new Set(${channels}.map(({id:${id}})=>${id})),${between},${association}=${associations}.find(({messageChannelId:${channel}})=>${mine}.has(${channel})&&${channels}.find(olcrm$c=>olcrm$c.id===${channel})?.type!=="EMAIL_GROUP")??${associations}.find(({messageChannelId:${channel}})=>${mine}.has(${channel}))??${associations}[0]`, 1);
+
 // the client's name goes in before anything reads those files: first thing in Twenty's server, its
 // worker and its commands
 const entries = ['main.js', 'queue-worker/queue-worker.js', 'command/command.js'].map((path) => `${server}/${path}`);

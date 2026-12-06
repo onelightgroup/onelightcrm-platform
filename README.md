@@ -29,6 +29,15 @@ source is at the version named in [VERSION](VERSION).
   Twenty's icon service, and the help search (which sent questions to Twenty's
   documentation server) is gone from the AI chat and from MCP.
 
+A mailbox connected at the address of one of the workspace's shared inboxes (an email group: a
+team's info@, its Gmail connected too) is the team's, as the inbox is: every member writes from it,
+so what people write is in that mailbox's Sent, while its owner alone manages it. Twenty makes a
+Google, Microsoft or IMAP mailbox its owner's and has no way to share one, though its checks read
+nothing but that setting (its scope), so [shared-mailboxes.cjs](shared-mailboxes.cjs) sets it in
+the server, at start and every minute after. The composer then sends from the mailbox rather than
+the inbox at the same address (its From lists the address once, and took the first account at it),
+and a reply in a thread from the mailbox that has the thread's last message.
+
 The workspace menu has no "Open records in": where records open is set for the client, on every
 object, Twenty's own too (the server answers with the workspace's setting instead of the one under
 it). A related record's card (a person's company) doesn't unfold into all of its fields: its
