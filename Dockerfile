@@ -20,7 +20,7 @@ FROM twenty
 COPY --chown=1000:1000 --from=icons /brand/icons /app/packages/twenty-server/dist/front/images/icons
 COPY --chown=1000:1000 assets/logo.svg /app/packages/twenty-server/dist/front/images/integrations/twenty-logo.svg
 COPY --chown=1000:1000 runtime.cjs shared-mailboxes.cjs /app/brand/
-COPY --chown=1000:1000 brand.mjs brand.json VERSION /tmp/brand/
+COPY --chown=1000:1000 brand.mjs brand.json menu-badges.js VERSION /tmp/brand/
 RUN node /tmp/brand/brand.mjs /app/packages /app/brand/templates && rm -rf /tmp/brand
 # nothing to Twenty: no telemetry, no marketplace catalog; company logos come from the instance
 # itself (brand.json `icons`, the enrichment module's route), so the web app may ask for them

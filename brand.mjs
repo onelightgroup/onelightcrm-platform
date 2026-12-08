@@ -76,6 +76,10 @@ rule('page description', [`${front}/index.html`], 'A modern open-source CRM', br
 rule('page icon', [`${front}/index.html`], /(<link\s+rel="icon"\s+type="image\/x-icon"\s+)href="\/images\/icons\/android\/android-launchericon-48-48\.png"/g,
   (_, link) => `${link}href="${ICON}"`, 1);
 rule('preview images (Twenty\'s)', [`${front}/index.html`], /\n\s*<meta\s+(?:property="og:image"|name="twitter:image")\s+content="[^"]*"\s*\/>/g, '', 2);
+// marks on the menu's links to our pages (menu-badges.js, as it is): the Inbox's unread
+// conversations, a dot on Today; drawn from a route of the next-actions module
+const menuBadges = readFileSync(new URL('./menu-badges.js', import.meta.url), 'utf8');
+rule('menu badges', [`${front}/index.html`], '</body>', () => `<script>\n${menuBadges}</script>\n  </body>`, 1);
 rule('app manifest', [`${front}/manifest.json`], /"(short_name|name)": "Twenty"/g, (_, key) => `"${key}": "${NAME}"`, 2);
 
 // the web app's translations (every language writes the name in Latin letters)
@@ -259,6 +263,31 @@ rule('shared mailboxes: the composer sends from the mailbox, not the inbox', ass
 rule('shared mailboxes: a reply goes from the mailbox, not the inbox', assets,
   /([\w$]+)=new Set\(([\w$]+)\.map\(\(\{id:([\w$]+)\}\)=>\3\)\),([^;]*?),([\w$]+)=([\w$]+)\.find\(\(\{messageChannelId:([\w$]+)\}\)=>\1\.has\(\7\)\)\?\?\6\[0\]/g,
   (_, mine, channels, id, between, association, associations, channel) => `${mine}=new Set(${channels}.map(({id:${id}})=>${id})),${between},${association}=${associations}.find(({messageChannelId:${channel}})=>${mine}.has(${channel})&&${channels}.find(olcrm$c=>olcrm$c.id===${channel})?.type!=="EMAIL_GROUP")??${associations}.find(({messageChannelId:${channel}})=>${mine}.has(${channel}))??${associations}[0]`, 1);
+
+// one conversation, one thread, whichever way its mail came in. Twenty looks for a new email's
+// thread among its own channel's mail alone (it logs "Thread inter channel detected" and goes on),
+// so with a mailbox and a shared inbox at one address (Google forwarding it there) a conversation
+// fell in two: an email the inbox got first opened a thread of its own when the conversation's
+// earlier mail had come by the mailbox alone (from before the inbox, or one we started from the
+// mailbox), and our answer from the mailbox went on in the old one (its reply card never closed). An
+// inbox or IMAP channel names a thread by its first email's Message-ID (References): a new email
+// whose thread its own channel doesn't know joins the thread of the email that Message-ID names,
+// when the CRM has it. Gmail and Microsoft name threads by ids of their own, never a Message-ID.
+rule('one thread across channels', named(server, /^modules\/messaging\/message-import-manager\/services\/messaging-message\.service\.js$/),
+  'await this.enrichMessageAccumulatorWithExistingMessageThreadIds(messages, messageAccumulatorMap, messageChannelMessageAssociationsReferencingMessageThread, workspaceId);',
+  `await this.enrichMessageAccumulatorWithExistingMessageThreadIds(messages, messageAccumulatorMap, [
+                ...messageChannelMessageAssociationsReferencingMessageThread,
+                ...await (async (olcrm$keys)=>olcrm$keys.length === 0 ? [] : (await messageRepository.find({
+                        where: {
+                            headerMessageId: (0, _typeorm.In)(olcrm$keys)
+                        }
+                    })).map((olcrm$first)=>({
+                        messageThreadExternalId: olcrm$first.headerMessageId,
+                        message: olcrm$first
+                    })))([
+                    ...new Set(messages.filter((olcrm$message)=>!existingMessagesInDB.some((olcrm$existing)=>olcrm$existing.headerMessageId === olcrm$message.headerMessageId)).map((olcrm$message)=>olcrm$message.messageThreadExternalId).filter((olcrm$key)=>typeof olcrm$key === 'string' && /^<[^<>\\s]+>$/.test(olcrm$key) && !messageChannelMessageAssociationsReferencingMessageThread.some((olcrm$association)=>olcrm$association.messageThreadExternalId === olcrm$key)))
+                ])
+            ], workspaceId);`, 1);
 
 // the client's name goes in before anything reads those files: first thing in Twenty's server, its
 // worker and its commands

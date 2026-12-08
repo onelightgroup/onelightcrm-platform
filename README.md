@@ -36,7 +36,13 @@ Google, Microsoft or IMAP mailbox its owner's and has no way to share one, thoug
 nothing but that setting (its scope), so [shared-mailboxes.cjs](shared-mailboxes.cjs) sets it in
 the server, at start and every minute after. The composer then sends from the mailbox rather than
 the inbox at the same address (its From lists the address once, and took the first account at it),
-and a reply in a thread from the mailbox that has the thread's last message.
+and a reply in a thread from the mailbox that has the thread's last message. A conversation
+stays one thread whichever way its mail came in: Twenty looked for a new email's thread among its
+own channel's mail alone, so an email the inbox got first, in a conversation the mailbox had
+brought until then (one from before the inbox, or one we started from the mailbox), opened a
+thread of its own, and the answer from the mailbox went on in the other. An email the inbox (or an
+IMAP mailbox) gets whose thread its channel doesn't know joins the thread of the conversation's
+first email (its References) when the CRM has it.
 
 The workspace menu has no "Open records in": where records open is set for the client, on every
 object, Twenty's own too (the server answers with the workspace's setting instead of the one under
@@ -53,6 +59,16 @@ once, with a fresh token, instead of showing a 401. Replying to an email, a long
 its box (it ran past the side panel, its end out of sight and over its attachments), and what one
 writes is kept in the browser for the message it answers until it's sent or emptied (a month at
 most): a reload, or the side panel opened as a page, no longer loses it.
+
+The menu marks its links to OneLightCRM's pages: the Inbox shows how many conversations are
+unread, Today a dot for what came since one last opened it. Twenty draws no counts on its menu and
+lets no app, so [menu-badges.js](menu-badges.js), in the web app's page, asks a route of
+OneLightCRM's next-actions module (`/s/menu-badges`, as the person signed in) every minute while
+the tab is in sight, on opening a page and a moment after a click on one of those pages, and draws
+what it answers; without the module it asks nothing more. A page that counts for itself says so in
+its markup (`data-olcrm-count`, `data-olcrm-title`): while it's open its link shows that, as it
+changes, so the menu and the page agree. A page that marks what it showed (`data-olcrm-seen`, the
+newest time among what it drew) has it sent with the next ask, so what came later stays marked.
 
 Every file of the web app this changes, and every file that names one, gets a name of its own
 (`…-olcrm<n>.js`): browsers keep files by name, and under Twenty's they'd go on running the
