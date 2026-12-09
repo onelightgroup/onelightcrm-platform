@@ -289,6 +289,16 @@ rule('one thread across channels', named(server, /^modules\/messaging\/message-i
                 ])
             ], workspaceId);`, 1);
 
+// a customer's photos stay with their email. Twenty leaves out every image it takes for part of the
+// email's design (Content-Disposition inline, or a Content-ID), meaning logos and signature icons,
+// but phones send photos just so (an iPhone's inline, Gmail's app with a Content-ID): Renovatio's
+// customers' photos of their impressions never reached the CRM. Such an image is left out only
+// when it is small (under 16 KB: icons of a signature are 1 to 5 KB, a photo from a phone 30 KB
+// and up, by their inbox, 2026-12-09)
+rule('a customer\'s photos stay with their email', named(server, /^modules\/messaging\/message-import-manager\/utils\/filter-importable-message-attachments\.util\.js$/),
+  "const isInlineImage = attachment.isInline && contentType.startsWith('image/');",
+  "const isInlineImage = attachment.isInline && contentType.startsWith('image/') && !(attachment.size >= 16384);", 1);
+
 // the client's name goes in before anything reads those files: first thing in Twenty's server, its
 // worker and its commands
 const entries = ['main.js', 'queue-worker/queue-worker.js', 'command/command.js'].map((path) => `${server}/${path}`);

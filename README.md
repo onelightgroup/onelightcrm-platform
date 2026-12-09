@@ -42,7 +42,9 @@ own channel's mail alone, so an email the inbox got first, in a conversation the
 brought until then (one from before the inbox, or one we started from the mailbox), opened a
 thread of its own, and the answer from the mailbox went on in the other. An email the inbox (or an
 IMAP mailbox) gets whose thread its channel doesn't know joins the thread of the conversation's
-first email (its References) when the CRM has it.
+first email (its References) when the CRM has it. A customer's photos stay with their email: Twenty
+left out every image it took for part of an email's design (inline, or with a Content-ID), as
+phones send photos; only a small one (under 16 KB, an icon of a signature) is left out now.
 
 The workspace menu has no "Open records in": where records open is set for the client, on every
 object, Twenty's own too (the server answers with the workspace's setting instead of the one under
