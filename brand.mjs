@@ -264,6 +264,25 @@ rule('shared mailboxes: a reply goes from the mailbox, not the inbox', assets,
   /([\w$]+)=new Set\(([\w$]+)\.map\(\(\{id:([\w$]+)\}\)=>\3\)\),([^;]*?),([\w$]+)=([\w$]+)\.find\(\(\{messageChannelId:([\w$]+)\}\)=>\1\.has\(\7\)\)\?\?\6\[0\]/g,
   (_, mine, channels, id, between, association, associations, channel) => `${mine}=new Set(${channels}.map(({id:${id}})=>${id})),${between},${association}=${associations}.find(({messageChannelId:${channel}})=>${mine}.has(${channel})&&${channels}.find(olcrm$c=>olcrm$c.id===${channel})?.type!=="EMAIL_GROUP")??${associations}.find(({messageChannelId:${channel}})=>${mine}.has(${channel}))??${associations}[0]`, 1);
 
+// What has been read, kept in step between Gmail and the CRM's Inbox, both ways, where
+// GMAIL_READ_SYNC is true (gmail-read-marks.cjs, in the server): Google is asked there for the
+// permission to change a message's labels too (Twenty connects Gmail to read and send alone, so a
+// reply from the CRM left the email unread in Gmail). A mailbox connected before keeps working
+// without it (Twenty checks the permissions only on connecting); the server asks its owner to
+// reconnect it with Twenty's own banner, the one for email aliases, its wording ours to fit both.
+rule('Gmail read marks: the permission, where they sync', named(server, /^engine\/core-modules\/auth\/utils\/get-google-apis-oauth-scopes\.js$/),
+  `        'https://www.googleapis.com/auth/gmail.compose'
+    ];`,
+  `        'https://www.googleapis.com/auth/gmail.compose',
+        ...process.env.GMAIL_READ_SYNC === 'true' ? [
+            'https://www.googleapis.com/auth/gmail.modify'
+        ] : []
+    ];`, 1);
+const readMarks = join(dirname(templates), 'gmail-read-marks.cjs');
+rule('Gmail read marks: the server keeps them', [`${server}/main.js`], /^"use strict";\n/g, `"use strict";\nrequire(${JSON.stringify(readMarks)});\n`, 1);
+rule('Gmail read marks: the reconnect banner\'s wording', catalogs.filter((path) => /^en-/.test(basename(path))),
+  '," to update your email aliases:"]', '," to update its settings:"]', 1);
+
 // one conversation, one thread, whichever way its mail came in. Twenty looks for a new email's
 // thread among its own channel's mail alone (it logs "Thread inter channel detected" and goes on),
 // so with a mailbox and a shared inbox at one address (Google forwarding it there) a conversation

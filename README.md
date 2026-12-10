@@ -46,6 +46,16 @@ first email (its References) when the CRM has it. A customer's photos stay with 
 left out every image it took for part of an email's design (inline, or with a Content-ID), as
 phones send photos; only a small one (under 16 KB, an icon of a signature) is left out now.
 
+What has been read is the same in Gmail and the CRM's Inbox (OneLightCRM's next-actions module, its
+own read marks), both ways, where `GMAIL_READ_SYNC` is true: a conversation opened or answered in the
+CRM is read in Gmail, one read in Gmail is read in the CRM, one marked unread in either is unread in
+the other. Twenty connects Gmail to read and send alone, so a reply from the CRM left the email
+unread in Gmail: there it asks Google for the permission to change a message's labels too, and
+[gmail-read-marks.cjs](gmail-read-marks.cjs), in the server, keeps the two in step every 30 seconds
+for mailboxes connected with it, from the Inbox's first day on. A mailbox connected before keeps
+working; its owner is asked to reconnect it with Twenty's own banner (its wording, meant for email
+aliases, now fits both).
+
 The workspace menu has no "Open records in": where records open is set for the client, on every
 object, Twenty's own too (the server answers with the workspace's setting instead of the one under
 it). A related record's card (a person's company) doesn't unfold into all of its fields: its
