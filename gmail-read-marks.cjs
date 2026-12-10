@@ -21,8 +21,9 @@
 //   Emails of the team's are left as Gmail has them.
 // The CRM's mark is written as the module writes it (the module's own write, at the same moment,
 // may undo it, as two people's marks may). It never stops Twenty from starting, and says once
-// what went wrong. Required by Twenty's server (main.js) after runtime.cjs; `node
-// gmail-read-marks.cjs` runs it once (tests: OLCRM_GMAIL_API_URL, OLCRM_GOOGLE_TOKEN_URL).
+// what went wrong. One server does it at a time (a lock in the database). Required by Twenty's
+// server (main.js) after runtime.cjs; `node gmail-read-marks.cjs` runs it once (tests:
+// OLCRM_GMAIL_API_URL, OLCRM_GOOGLE_TOKEN_URL).
 const { join } = require('node:path');
 
 const SERVER = join(__dirname, '..', 'packages', 'twenty-server');
@@ -181,7 +182,9 @@ const sync = async (db, account) => {
   const pushed = state.value.pushed ?? {};
 
   // 1. Gmail's changes since last time: to the CRM (not our own), and to what we know of its unread
+  // another server moved Gmail's history on meanwhile: what we know of its unread, anew
   let mirror = mirrors.get(account.id);
+  if (mirror && mirror.historyId !== state.value.historyId) mirror = undefined;
   const changes = new Map();
   let historyId = state.value.historyId;
   if (historyId) {
@@ -242,6 +245,7 @@ const sync = async (db, account) => {
   }
   for (const [id, at] of mirror.added) if (Date.now() - at > KNOWN_MS) mirror.added.delete(id);
   state.value.historyId = historyId;
+  mirror.historyId = historyId;
 
   // the team's addresses: theirs are anyone else's
   const team = (await db.query(`SELECT lower(handle) AS address FROM core."connectedAccount" WHERE "workspaceId" = $1
@@ -311,12 +315,43 @@ const sync = async (db, account) => {
   await saveState(db, state);
 };
 
+// One server keeps them (an instance may run several): the one holding a lock in the database, on
+// a connection of its own, for as long as it runs; another takes over when it goes
+const LOCK = 'olcrm-gmail-read-marks';
+let leader = null;
+const lead = async (Client) => {
+  if (leader) {
+    const alive = await leader.query('SELECT 1').then(() => true, () => false);
+    if (alive) return true;
+    leader.end().catch(() => {});
+    leader = null;
+    mirrors.clear();
+  }
+  const client = new Client({ connectionString: process.env.PG_DATABASE_URL });
+  try {
+    await client.connect();
+    const { rows } = await client.query('SELECT pg_try_advisory_lock(hashtext($1)) AS ok', [LOCK]);
+    if (!rows[0]?.ok) {
+      await client.end().catch(() => {});
+      return false;
+    }
+    client.on('error', () => {});
+    leader = client;
+    mirrors.clear();
+    return true;
+  } catch (error) {
+    await client.end().catch(() => {});
+    throw error;
+  }
+};
+
 let busy = false;
 const tick = async (Client) => {
   if (busy) return;
   busy = true;
   const db = new Client({ connectionString: process.env.PG_DATABASE_URL });
   try {
+    if (!(await lead(Client))) return;
     await db.connect();
     const { rows } = await db.query(`SELECT a.id, a."workspaceId", a.handle, a.scope, a.scopes, a."accessToken", a."refreshToken", a."accessTokenExpiresAt",
         uw."userId", w."databaseSchema" AS schema

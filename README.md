@@ -52,7 +52,8 @@ CRM is read in Gmail, one read in Gmail is read in the CRM, one marked unread in
 the other. Twenty connects Gmail to read and send alone, so a reply from the CRM left the email
 unread in Gmail: there it asks Google for the permission to change a message's labels too, and
 [gmail-read-marks.cjs](gmail-read-marks.cjs), in the server, keeps the two in step every 30 seconds
-for mailboxes connected with it, from the Inbox's first day on. A mailbox connected before keeps
+for mailboxes connected with it, from the Inbox's first day on (one server at a time, where an
+instance runs several). A mailbox connected before keeps
 working; its owner is asked to reconnect it with Twenty's own banner (its wording, meant for email
 aliases, now fits both).
 
