@@ -19,6 +19,14 @@
 //   (opened up to them, or answered after) are read in Gmail; and when all their emails the CRM
 //   reads as unread are read in Gmail (read there before the CRM had them), it's read here too.
 //   Emails of the team's are left as Gmail has them.
+// - A mailbox shared with the workspace and a shared inbox at its address are one mailbox: the inbox
+//   brings every email at once, Gmail's tabs and spam too, where Twenty imports from Gmail only what
+//   is outside its Promotions, Social, Forums and Updates tabs, and drops an email moved to the
+//   trash only at its next full sync (a reconnect). The emails only the inbox has are found in Gmail
+//   by their Message-ID, a few a time, and kept in step as the mailbox's own.
+// - A conversation whose emails are all in Gmail's trash or spam (or deleted for good) is gone from
+//   the Inbox (the marks' `gone`: { <thread>: <its latest email's time> }) until another email
+//   comes, and back if they leave the trash.
 // The CRM's mark is written as the module writes it (the module's own write, at the same moment,
 // may undo it, as two people's marks may). It never stops Twenty from starting, and says once
 // what went wrong. One server does it at a time (a lock in the database). Required by Twenty's
@@ -41,13 +49,31 @@ const MOST_UNREAD = 20_000;
 // emails Gmail brought in after the full list are known from its history; forgotten after a day
 const KNOWN_MS = 24 * 60 * 60 * 1000;
 
+// in Gmail's trash or spam: gone, as one deleted for good
+const GONE_LABELS = ['TRASH', 'SPAM'];
+const isGone = (labels) => labels.some((label) => GONE_LABELS.includes(label));
+// an email only another way in brought, found in Gmail and deleted there for good since
+const DELETED = '-';
+// so many of those looked up in Gmail at most each time (two requests, 10 of Gmail's quota units,
+// each); one not found yet, again after a while (a day once it's a day old)
+const LOOKUPS = 20;
+const RETRY_MS = 15 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+// gone looked for over so many days at least (Gmail empties its trash and spam after 30), read
+// marks only from the Inbox's first day
+const GONE_DAYS = 30;
+
 let said = new Map();
 const say = (key, message) => {
   if (said.get(key) === message) return;
   said.set(key, message);
   console.error(`gmail read marks: ${message}`);
 };
-const tell = (key) => said.delete(key);
+// what went wrong is over: said once, if it was said
+const tell = (key, message) => {
+  if (said.has(key) && message) console.log(`gmail read marks: ${message}`);
+  said.delete(key);
+};
 const latest = (...values) => values.filter((value) => typeof value === 'string' && value).sort().pop() ?? '';
 const iso = (value) => (value instanceof Date ? value.toISOString() : String(value));
 
@@ -98,7 +124,7 @@ const gmail = async (account, path, init = {}) => {
     });
     if (response.status === 401 && attempt === 0) continue;
     if (!response.ok) {
-      const error = new Error(`${account.handle}: Gmail ${path.split('?')[0]} ${response.status} ${(await response.text().catch(() => '')).slice(0, 200)}`);
+      const error = new Error(`${account.handle}: Gmail ${path.split('?')[0]} ${response.status} ${(await response.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 400)}`);
       error.status = response.status;
       throw error;
     }
@@ -152,6 +178,24 @@ const markRead = (db, marksId, thread, at) => db.query(
   [marksId, thread, at]);
 const markUnread = (db, marksId, thread) => db.query(
   `UPDATE core."keyValuePair" SET value = jsonb_set(value, ARRAY['read', $2::text], '""'::jsonb, true), "updatedAt" = now() WHERE id = $1`, [marksId, thread]);
+// gone from the Inbox up to its latest email's time, or back
+const markGone = (db, marksId, thread, at) => db.query(
+  `UPDATE core."keyValuePair" SET value = jsonb_set(value, '{gone}', coalesce(value->'gone', '{}'::jsonb) || jsonb_build_object($2::text, $3::text)), "updatedAt" = now() WHERE id = $1`,
+  [marksId, thread, at]);
+const markBack = (db, marksId, thread) => db.query(
+  `UPDATE core."keyValuePair" SET value = value #- ARRAY['gone', $2::text], "updatedAt" = now() WHERE id = $1`, [marksId, thread]);
+
+// a list of Gmail's ids, whole (up to MOST_UNREAD)
+const idsOf = async (account, query) => {
+  const ids = new Set();
+  let pageToken = '';
+  do {
+    const page = await gmail(account, `/messages?${query}&maxResults=500${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`);
+    for (const message of page?.messages ?? []) ids.add(message.id);
+    pageToken = page?.nextPageToken ?? '';
+  } while (pageToken && ids.size < MOST_UNREAD);
+  return ids;
+};
 
 const sync = async (db, account) => {
   if (process.env.GMAIL_READ_SYNC !== 'true' || !/^[a-z0-9_]+$/.test(account.schema ?? '')) return;
@@ -179,13 +223,20 @@ const sync = async (db, account) => {
   }
   const channels = (await db.query(`SELECT id FROM core."messageChannel" WHERE "connectedAccountId" = $1 AND type = 'EMAIL'`, [account.id])).rows.map((row) => row.id);
   if (channels.length === 0) return;
+  // the team's other ways in at its address (a shared inbox at it), for a mailbox shared with the
+  // workspace: the email they bring is this mailbox's too (an app's channel, texts, isn't)
+  const others = account.scope !== 'WORKSPACE' ? [] : (await db.query(`SELECT c.id FROM core."messageChannel" c JOIN core."connectedAccount" a ON a.id = c."connectedAccountId"
+      WHERE a."workspaceId" = $1 AND a.id <> $2 AND a.scope = 'WORKSPACE' AND a."archivedAt" IS NULL AND lower(a.handle) = lower($3)
+        AND c.type IN ('EMAIL', 'EMAIL_GROUP')`,
+    [account.workspaceId, account.id, account.handle])).rows.map((row) => row.id);
   const pushed = state.value.pushed ?? {};
 
   // 1. Gmail's changes since last time: to the CRM (not our own), and to what we know of its unread
-  // another server moved Gmail's history on meanwhile: what we know of its unread, anew
+  // and its trash and spam; another server moved Gmail's history on meanwhile: what we know, anew
   let mirror = mirrors.get(account.id);
   if (mirror && mirror.historyId !== state.value.historyId) mirror = undefined;
   const changes = new Map();
+  const deleted = new Set();
   let historyId = state.value.historyId;
   if (historyId) {
     let pageToken = '';
@@ -193,7 +244,7 @@ const sync = async (db, account) => {
       const page = await gmail(account, `/history?startHistoryId=${encodeURIComponent(historyId)}&historyTypes=messageAdded&historyTypes=messageDeleted&historyTypes=labelAdded&historyTypes=labelRemoved&maxResults=500${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`)
         .catch((error) => { if (error.status === 404) return null; throw error; });
       if (!page) {
-        // too far back for Gmail: from now on, and what we know of its unread anew
+        // too far back for Gmail: from now on, and what we know of it anew
         historyId = undefined;
         mirror = undefined;
         changes.clear();
@@ -202,17 +253,27 @@ const sync = async (db, account) => {
       for (const record of page.history ?? []) {
         for (const added of record.messagesAdded ?? []) {
           if (!mirror) continue;
+          const labels = added.message.labelIds ?? [];
           mirror.added.set(added.message.id, Date.now());
-          if ((added.message.labelIds ?? []).includes('UNREAD')) mirror.unread.add(added.message.id);
+          if (labels.includes('UNREAD')) mirror.unread.add(added.message.id);
+          if (isGone(labels)) mirror.gone.add(added.message.id);
         }
-        for (const deleted of record.messagesDeleted ?? []) mirror?.unread.delete(deleted.message.id);
+        for (const removed of record.messagesDeleted ?? []) {
+          deleted.add(removed.message.id);
+          mirror?.unread.delete(removed.message.id);
+          mirror?.gone.add(removed.message.id);
+        }
         for (const change of record.labelsAdded ?? []) {
-          if (!(change.labelIds ?? []).includes('UNREAD')) continue;
+          const labels = change.labelIds ?? [];
+          if (isGone(labels)) mirror?.gone.add(change.message.id);
+          if (!labels.includes('UNREAD')) continue;
           mirror?.unread.add(change.message.id);
           changes.set(change.message.id, 'unread');
         }
         for (const change of record.labelsRemoved ?? []) {
-          if (!(change.labelIds ?? []).includes('UNREAD')) continue;
+          const labels = change.labelIds ?? [];
+          if (isGone(labels) && !isGone(change.message.labelIds ?? [])) mirror?.gone.delete(change.message.id);
+          if (!labels.includes('UNREAD')) continue;
           mirror?.unread.delete(change.message.id);
           changes.set(change.message.id, 'read');
         }
@@ -226,15 +287,11 @@ const sync = async (db, account) => {
   state.value.pushed = {};
   if (!historyId) historyId = (await gmail(account, '/profile')).historyId;
   if (!mirror) {
-    // Gmail's unread emails, all of them (their history goes on from historyId)
-    const unread = new Set();
-    let pageToken = '';
-    do {
-      const page = await gmail(account, `/messages?labelIds=UNREAD&maxResults=500${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`);
-      for (const message of page.messages ?? []) unread.add(message.id);
-      pageToken = page.nextPageToken ?? '';
-    } while (pageToken && unread.size < MOST_UNREAD);
-    mirror = { unread, from: new Date().toISOString(), added: new Map() };
+    // Gmail's unread emails, all of them, and those in its trash and spam (their history goes on
+    // from historyId)
+    const unread = await idsOf(account, 'labelIds=UNREAD');
+    const gone = new Set([...await idsOf(account, 'labelIds=TRASH&includeSpamTrash=true'), ...await idsOf(account, 'labelIds=SPAM&includeSpamTrash=true')]);
+    mirror = { unread, gone, from: new Date().toISOString(), added: new Map() };
     mirrors.set(account.id, mirror);
     // the first time ever: what Gmail had unread, to go back to
     if (!state.value.startedAt) {
@@ -255,38 +312,104 @@ const sync = async (db, account) => {
     OR EXISTS (SELECT 1 FROM ${schema}."messageParticipant" p WHERE p."messageId" = m.id AND p.role = 'FROM' AND p."deletedAt" IS NULL
       AND (p."workspaceMemberId" IS NOT NULL OR lower(p.handle) = ANY($3::text[]))))`;
 
+  // the emails at this address since the Inbox began (for what's gone, the last GONE_DAYS too), by
+  // their ids in Gmail: the mailbox's own
+  const from = [since, new Date(Date.now() - GONE_DAYS * DAY_MS).toISOString()].sort()[0];
+  const { rows } = await db.query(`SELECT a."messageExternalId" AS id, m."messageThreadId" AS thread, m."receivedAt" AS at, a."createdAt" AS imported, ${OURS} AS ours
+      FROM ${schema}."messageChannelMessageAssociation" a JOIN ${schema}.message m ON m.id = a."messageId"
+      WHERE a."messageChannelId" = ANY($1::uuid[]) AND a."deletedAt" IS NULL AND m."deletedAt" IS NULL AND m."messageThreadId" IS NOT NULL
+        AND a."messageExternalId" IS NOT NULL AND m."receivedAt" > $2`, [channels, from, team]);
+  // and theirs that came only another way, once found in Gmail by their Message-ID (DELETED: found,
+  // then deleted for good there); those not found yet looked for again after a while
+  const found = state.value.found ?? {};
+  const missing = state.value.missing ?? {};
+  state.value.found = found;
+  state.value.missing = missing;
+  if (others.length) {
+    const theirs = (await db.query(`SELECT DISTINCT ON (m.id) m.id AS message, m."headerMessageId" AS header, m."messageThreadId" AS thread, m."receivedAt" AS at, a."createdAt" AS imported, ${OURS} AS ours
+        FROM ${schema}."messageChannelMessageAssociation" a JOIN ${schema}.message m ON m.id = a."messageId"
+        WHERE a."messageChannelId" = ANY($1::uuid[]) AND a.direction = 'INCOMING' AND a."deletedAt" IS NULL AND m."deletedAt" IS NULL
+          AND m."messageThreadId" IS NOT NULL AND m."headerMessageId" IS NOT NULL AND m."receivedAt" > $2
+          AND NOT EXISTS (SELECT 1 FROM ${schema}."messageChannelMessageAssociation" g WHERE g."messageId" = m.id AND g."messageChannelId" = ANY($4::uuid[]) AND g."deletedAt" IS NULL)
+        ORDER BY m.id`, [others, from, team, channels])).rows.filter((row) => !row.ours);
+    const current = new Set(theirs.map((row) => row.message));
+    for (const message of Object.keys(found)) if (!current.has(message)) delete found[message];
+    for (const message of Object.keys(missing)) if (!current.has(message)) delete missing[message];
+    const byGmail = new Map(Object.entries(found).map(([message, id]) => [id, message]));
+    for (const id of deleted) if (byGmail.has(id)) found[byGmail.get(id)] = DELETED;
+    // the latest first
+    let asked = 0;
+    for (const row of theirs.sort((a, b) => iso(b.at).localeCompare(iso(a.at)))) {
+      if (found[row.message] !== undefined) continue;
+      const tried = missing[row.message];
+      const age = Date.now() - new Date(row.at).getTime();
+      if (tried && Date.now() - Date.parse(tried) < (age < DAY_MS ? RETRY_MS : DAY_MS)) continue;
+      if (asked >= LOOKUPS) break;
+      asked += 1;
+      try {
+        const header = String(row.header).trim().replace(/^<|>$/g, '');
+        const id = (await gmail(account, `/messages?q=${encodeURIComponent(`rfc822msgid:${header}`)}&includeSpamTrash=true&maxResults=1`))?.messages?.[0]?.id;
+        if (!id) {
+          missing[row.message] = new Date().toISOString();
+          continue;
+        }
+        const labels = (await gmail(account, `/messages/${encodeURIComponent(id)}?format=minimal`))?.labelIds ?? [];
+        found[row.message] = id;
+        delete missing[row.message];
+        mirror.added.set(id, Date.now());
+        if (labels.includes('UNREAD')) mirror.unread.add(id);
+        else mirror.unread.delete(id);
+        if (isGone(labels)) mirror.gone.add(id);
+        else mirror.gone.delete(id);
+      } catch (error) {
+        if (error.status === 404) {
+          missing[row.message] = new Date().toISOString();
+          continue;
+        }
+        // Gmail's quota, most likely: the rest next time
+        say(`${account.id}:find`, error instanceof Error ? error.message : String(error));
+        break;
+      }
+    }
+    if (asked && asked < LOOKUPS) tell(`${account.id}:find`);
+    for (const row of theirs) {
+      const id = found[row.message];
+      if (id) rows.push({ id: id === DELETED ? null : id, deleted: id === DELETED, thread: row.thread, at: row.at, imported: row.imported, ours: false });
+    }
+  }
+
   // Gmail's changes, to the CRM: unread there is unread here; read there, read here up to it
   if (changes.size) {
-    const { rows } = await db.query(`SELECT a."messageExternalId" AS id, m."messageThreadId" AS thread, m."receivedAt" AS at
-        FROM ${schema}."messageChannelMessageAssociation" a JOIN ${schema}.message m ON m.id = a."messageId"
-        WHERE a."messageChannelId" = ANY($1::uuid[]) AND a."messageExternalId" = ANY($2::text[]) AND a."deletedAt" IS NULL AND m."deletedAt" IS NULL
-          AND m."messageThreadId" IS NOT NULL AND m."receivedAt" > $3`, [channels, [...changes.keys()], since]);
-    const unread = new Set(rows.filter((row) => changes.get(row.id) === 'unread').map((row) => row.thread));
+    const changed = rows.filter((row) => row.id && changes.has(row.id) && iso(row.at) > since);
+    const unread = new Set(changed.filter((row) => changes.get(row.id) === 'unread').map((row) => row.thread));
     const read = new Map();
-    for (const row of rows) if (changes.get(row.id) === 'read' && !unread.has(row.thread)) read.set(row.thread, latest(read.get(row.thread), iso(row.at)));
+    for (const row of changed) if (changes.get(row.id) === 'read' && !unread.has(row.thread)) read.set(row.thread, latest(read.get(row.thread), iso(row.at)));
     for (const thread of unread) await markUnread(db, marksRow.id, thread);
     for (const [thread, at] of read) await markRead(db, marksRow.id, thread, at);
     if (unread.size || read.size) console.log(`gmail read marks: ${account.handle}: ${read.size} read in Gmail, ${unread.size} marked unread there`);
   }
 
-  // 2. the two agree, over the conversations' emails in this mailbox since the Inbox began
-  const { rows } = await db.query(`SELECT a."messageExternalId" AS id, m."messageThreadId" AS thread, m."receivedAt" AS at, a."createdAt" AS imported, ${OURS} AS ours
-      FROM ${schema}."messageChannelMessageAssociation" a JOIN ${schema}.message m ON m.id = a."messageId"
-      WHERE a."messageChannelId" = ANY($1::uuid[]) AND a."deletedAt" IS NULL AND m."deletedAt" IS NULL AND m."messageThreadId" IS NOT NULL
-        AND a."messageExternalId" IS NOT NULL AND m."receivedAt" > $2`, [channels, since, team]);
+  // 2. the two agree, over the conversations' emails at this address since the Inbox began
   if (rows.length === 0) return saveState(db, state);
-  const threads = [...new Set(rows.map((row) => row.thread))];
+  const byThread = new Map();
+  for (const row of rows) byThread.set(row.thread, [...(byThread.get(row.thread) ?? []), row]);
+  const threads = [...byThread.keys()];
+  // gone: all its emails in Gmail's trash or spam, or deleted for good
+  const gone = new Set(threads.filter((thread) => byThread.get(thread).every((row) => row.deleted || mirror.gone.has(row.id))));
   // our latest in each, whichever way it went: answered, it's read
   const answered = new Map((await db.query(`SELECT m."messageThreadId" AS thread, max(m."receivedAt") AS at FROM ${schema}.message m
       WHERE m."messageThreadId" = ANY($1::uuid[]) AND m."deletedAt" IS NULL AND ${OURS.replace('$3', '$2')} GROUP BY 1`, [threads, team])).rows.map((row) => [row.thread, iso(row.at)]));
-  const marks = (await db.query(`SELECT value FROM core."keyValuePair" WHERE id = $1`, [marksRow.id])).rows[0]?.value?.read ?? {};
+  const value = (await db.query(`SELECT value FROM core."keyValuePair" WHERE id = $1`, [marksRow.id])).rows[0]?.value ?? {};
+  const marks = value.read ?? {};
   // known to Gmail as read: brought in before the full list, or seen in its history since
   const known = (row) => iso(row.imported) < mirror.from || mirror.added.has(row.id);
   const toRead = [];
   const toUnread = [];
   const readHere = new Map();
   for (const thread of threads) {
-    const emails = rows.filter((row) => row.thread === thread).sort((a, b) => iso(a.at).localeCompare(iso(b.at)));
+    if (gone.has(thread)) continue;
+    const emails = byThread.get(thread).filter((row) => row.id && iso(row.at) > since).sort((a, b) => iso(a.at).localeCompare(iso(b.at)));
+    if (emails.length === 0) continue;
     const mark = marks[thread];
     if (mark === '') {
       if (!emails.some((row) => mirror.unread.has(row.id))) toUnread.push(emails[emails.length - 1].id);
@@ -309,8 +432,27 @@ const sync = async (db, account) => {
     state.value.pushed[id] = 'unread';
   }
   for (const [thread, at] of readHere) await markRead(db, marksRow.id, thread, at);
-  if (toRead.length || toUnread.length || readHere.size) {
-    console.log(`gmail read marks: ${account.handle}: ${toRead.length} read in Gmail, ${toUnread.length} unread in Gmail, ${readHere.size} read here (read in Gmail first)`);
+
+  // 3. gone from the Inbox up to its latest email (ours from the CRM too: a new one brings it back),
+  // or back when one of its emails left Gmail's trash or spam
+  const goneMarks = value.gone ?? {};
+  const lastOf = gone.size === 0 ? new Map() : new Map((await db.query(`SELECT "messageThreadId" AS thread, max("receivedAt") AS at FROM ${schema}.message
+      WHERE "messageThreadId" = ANY($1::uuid[]) AND "deletedAt" IS NULL GROUP BY 1`, [[...gone]])).rows.map((row) => [row.thread, iso(row.at)]));
+  let away = 0;
+  let back = 0;
+  for (const thread of gone) {
+    const at = lastOf.get(thread);
+    if (!at || goneMarks[thread] === at) continue;
+    await markGone(db, marksRow.id, thread, at);
+    if (goneMarks[thread] === undefined) away += 1;
+  }
+  for (const thread of threads) {
+    if (gone.has(thread) || goneMarks[thread] === undefined) continue;
+    await markBack(db, marksRow.id, thread);
+    back += 1;
+  }
+  if (toRead.length || toUnread.length || readHere.size || away || back) {
+    console.log(`gmail read marks: ${account.handle}: ${toRead.length} read in Gmail, ${toUnread.length} unread in Gmail, ${readHere.size} read here (read in Gmail first), ${away} gone (Gmail's trash, spam), ${back} back`);
   }
   await saveState(db, state);
 };
@@ -360,7 +502,7 @@ const tick = async (Client) => {
     for (const account of rows) {
       try {
         await sync(db, account);
-        tell(account.id);
+        tell(account.id, `${account.handle}: in step again`);
       } catch (error) {
         say(account.id, error instanceof Error ? error.message : String(error));
       }

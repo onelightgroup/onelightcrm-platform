@@ -55,7 +55,11 @@ unread in Gmail: there it asks Google for the permission to change a message's l
 for mailboxes connected with it, from the Inbox's first day on (one server at a time, where an
 instance runs several). A mailbox connected before keeps
 working; its owner is asked to reconnect it with Twenty's own banner (its wording, meant for email
-aliases, now fits both).
+aliases, now fits both). A mailbox shared with the team and a shared inbox at its address are one
+mailbox: the emails only the inbox brought (Gmail's Updates and Promotions tabs, which Twenty
+doesn't import from Gmail, and spam) are found in Gmail by their Message-ID and kept in step too, and
+a conversation Gmail holds in its trash or spam leaves the Inbox until another email comes (Twenty
+keeps an email moved to the trash until it lists the mailbox anew).
 
 The workspace menu has no "Open records in": where records open is set for the client, on every
 object, Twenty's own too (the server answers with the workspace's setting instead of the one under
