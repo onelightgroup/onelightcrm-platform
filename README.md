@@ -77,6 +77,12 @@ its box (it ran past the side panel, its end out of sight and over its attachmen
 writes is kept in the browser for the message it answers until it's sent or emptied (a month at
 most): a reload, or the side panel opened as a page, no longer loses it.
 
+The AI chat lists people's own conversations, not the work of OneLightCRM's agents. Every run an
+application's code starts (a reply drafted to an email, an event's announcement looked for) opened
+a conversation that no one owned and every member saw under Recent, hundreds of them in a busy
+CRM. Such a conversation is private now and shared with no one, as a person's own chat is private
+to them; one a person starts themselves (an agent tested in Settings) is theirs.
+
 The menu marks its links to OneLightCRM's pages: the Inbox shows how many conversations are
 unread, Today a dot for what came since one last opened it. Twenty draws no counts on its menu and
 lets no app, so [menu-badges.js](menu-badges.js), in the web app's page, asks a route of

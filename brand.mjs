@@ -318,6 +318,84 @@ rule('a customer\'s photos stay with their email', named(server, /^modules\/mess
   "const isInlineImage = attachment.isInline && contentType.startsWith('image/');",
   "const isInlineImage = attachment.isInline && contentType.startsWith('image/') && !(attachment.size >= 16384);", 1);
 
+// an app's agent runs stay out of people's AI chat. Every run an app starts (runAgent, an agent's
+// trigger) opens a conversation that Twenty made with no owner and not private, so every member
+// whose role reads conversations listed each one under Recent: a reply drafter's, an announcement
+// finder's, hundreds. The run's conversation is private now, as a person's own chat is, shared
+// with no one; a person's own run (Settings' Test agent, no app calling) is theirs, as it is when
+// it goes on in a conversation. Proposed in Twenty (twentyhq/twenty#33217, closed as a stale
+// draft): the rules go once Twenty has it (core first). Workflow steps open theirs otherwise
+const runConversation = named(server, /^engine\/metadata-modules\/ai\/ai-agent-execution\/services\/agent-run-conversation\.service\.js$/);
+rule('agent runs out of the chat: the sharing service', runConversation,
+  'const _agentconversationwriterservice = require("../../ai-history/services/agent-conversation-writer.service");\n',
+  'const _agentconversationwriterservice = require("../../ai-history/services/agent-conversation-writer.service");\nconst _agentchatsharingservice = require("../../ai-chat/services/agent-chat-sharing.service");\n', 1);
+rule('agent runs out of the chat: a new run\'s conversation is private', runConversation,
+  `                work: (scope)=>scope.upsert({
+                        name: 'agentChatThread',
+                        values: {
+                            id: threadId,
+                            title
+                        },
+                        conflictPaths: [
+                            'id'
+                        ]
+                    })
+            });`,
+  `                work: async (scope)=>{
+                    await scope.upsert({
+                        name: 'agentChatThread',
+                        values: {
+                            id: threadId,
+                            title
+                        },
+                        conflictPaths: [
+                            'id'
+                        ]
+                    });
+                    await this.sharingService.makeUnownedThreadPrivate({
+                        workspaceId,
+                        threadId,
+                        transactionScope: {
+                            workspaceId,
+                            executeRawQuery: scope.executeRawQuery,
+                            afterCommit: scope.afterCommit
+                        }
+                    });
+                }
+            });`, 1);
+rule('agent runs out of the chat: injected', runConversation,
+  `    constructor(threadRepository, conversationWriterService, streamRecoveryService, turnStreamService, waitingRunService, agentRunJobScopeService){
+        this.threadRepository = threadRepository;`,
+  `    constructor(threadRepository, conversationWriterService, streamRecoveryService, turnStreamService, waitingRunService, agentRunJobScopeService, sharingService){
+        this.sharingService = sharingService;
+        this.threadRepository = threadRepository;`, 1);
+rule('agent runs out of the chat: injected (its type)', runConversation,
+  `        typeof _agentrunjobscopeservice.AgentRunJobScopeService === "undefined" ? Object : _agentrunjobscopeservice.AgentRunJobScopeService
+    ])
+], AgentRunConversationService);`,
+  `        typeof _agentrunjobscopeservice.AgentRunJobScopeService === "undefined" ? Object : _agentrunjobscopeservice.AgentRunJobScopeService,
+        typeof _agentchatsharingservice.AgentChatSharingService === "undefined" ? Object : _agentchatsharingservice.AgentChatSharingService
+    ])
+], AgentRunConversationService);`, 1);
+rule('agent runs out of the chat: making one private', named(server, /^engine\/metadata-modules\/ai\/ai-chat\/services\/agent-chat-sharing\.service\.js$/),
+  '    async getThreadObjectMetadata(workspaceId) {\n',
+  `    async makeUnownedThreadPrivate({ workspaceId, threadId, transactionScope }) {
+        const objectMetadata = await this.getThreadObjectMetadata(workspaceId);
+        await this.privateRecordSystemWriteService.setRecordsPrivacy({
+            workspaceId,
+            objectMetadataId: objectMetadata.id,
+            recordIds: [
+                threadId
+            ],
+            isPrivate: true,
+            transactionScope
+        });
+    }
+    async getThreadObjectMetadata(workspaceId) {\n`, 1);
+rule('agent runs out of the chat: a person\'s own run is theirs', named(server, /^engine\/metadata-modules\/ai\/ai-agent-execution\/services\/agent-run\.service\.js$/),
+  'if (isContinuingConversation && (0, _isuserauthcontextguard.isUserAuthContext)(executionContext.authContext)) {',
+  'if ((isContinuingConversation || !(0, _utils.isDefined)(callerApplication)) && (0, _isuserauthcontextguard.isUserAuthContext)(executionContext.authContext)) {', 1);
+
 // the client's name goes in before anything reads those files: first thing in Twenty's server, its
 // worker and its commands
 const entries = ['main.js', 'queue-worker/queue-worker.js', 'command/command.js'].map((path) => `${server}/${path}`);
